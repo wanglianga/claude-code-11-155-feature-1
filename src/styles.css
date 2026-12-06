@@ -796,6 +796,8 @@ kbd,
 .board-wrap {
   width: 100%;
   margin: 0 auto;
+  position: relative;
+  container-type: inline-size;
 }
 .board-wrap.board-4 {
   max-width: 600px;
@@ -1640,4 +1642,303 @@ kbd,
   .region-list {
     grid-template-columns: 1fr;
   }
+}
+
+/* ===================== 杀手数独「和笼」 ===================== */
+.cage-edge-layer {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(100% - 6px);
+  aspect-ratio: 1 / 1;
+  pointer-events: none;
+  z-index: 3;
+  overflow: visible;
+}
+.cage-edge-line {
+  stroke: #ea580c;
+  stroke-width: 0.045;
+  stroke-dasharray: 0.16 0.1;
+  stroke-linecap: round;
+  fill: none;
+}
+.cage-label-layer {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  pointer-events: none;
+  z-index: 4;
+}
+.cage-sum-label {
+  position: absolute;
+  pointer-events: auto;
+  margin: 0;
+  padding: 0 4px;
+  min-width: 1.6em;
+  height: 1.5em;
+  border: none;
+  border-radius: 6px;
+  background: rgba(234, 88, 12, 0.92);
+  color: #fff;
+  font-weight: 800;
+  font-size: calc(100cqw / var(--n) * 0.26);
+  line-height: 1.5em;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.board-wrap.board-16 .cage-sum-label {
+  font-size: calc(100cqw / var(--n) * 0.3);
+}
+.cage-sum-label.is-active {
+  background: #c2410c;
+  outline: 2px solid #fff;
+}
+.cell.is-cage-selected {
+  box-shadow: inset 0 0 0 3px rgba(234, 88, 12, 0.85);
+  z-index: 2;
+}
+.cell.is-cage-infeasible {
+  background: #ffedd5 !important;
+}
+.digit-cage-unsupported {
+  color: #c2410c !important;
+  text-decoration: underline wavy #ea580c;
+  text-underline-offset: 3px;
+}
+.note-chip.note-cage-excluded {
+  color: #c2410c;
+  background: #ffedd5;
+  text-decoration: line-through;
+  text-decoration-color: #ea580c;
+}
+
+/* 笼检查面板 */
+.cage-card .cage-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+.cage-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+.cage-item.is-active {
+  border-color: #ea580c;
+  box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.25);
+}
+.cage-item.is-infeasible {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+.cage-item-sum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.2em;
+  height: 1.8em;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #ea580c;
+  color: #fff;
+  font-weight: 800;
+}
+.cage-item-label {
+  flex: 1;
+  text-align: left;
+  font-size: 0.9em;
+}
+.cage-item-state {
+  font-size: 0.8em;
+  font-weight: 700;
+}
+.cage-item-state.ok { color: #15803d; }
+.cage-item-state.bad { color: #b91c1c; }
+.cage-item-state.muted { color: #64748b; }
+.cage-sum-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 8px 0;
+}
+.cage-sum-grid > div {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px;
+  text-align: center;
+}
+.cage-sum-grid span {
+  display: block;
+  font-size: 0.75em;
+  color: #64748b;
+}
+.cage-sum-grid b {
+  font-size: 1.25em;
+}
+.cage-sum-grid b.bad { color: #b91c1c; }
+.cage-status {
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin: 6px 0;
+  font-size: 0.9em;
+}
+.cage-status.cage-ok {
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+.cage-status.cage-bad {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+.cage-support-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85em;
+  margin: 8px 0;
+}
+.cage-support-table th,
+.cage-support-table td {
+  border: 1px solid #e2e8f0;
+  padding: 4px 6px;
+  text-align: center;
+}
+.cage-support-table th {
+  background: #f1f5f9;
+}
+.cage-support-table tr.row-unsupported {
+  background: #fff7ed;
+}
+.support-digits {
+  font-weight: 700;
+  color: #15803d;
+  letter-spacing: 1px;
+}
+.unsupported-digits {
+  color: #c2410c;
+  font-weight: 700;
+}
+.cage-dp-layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.dp-layer-chip {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.8em;
+}
+.cage-dp-meta {
+  font-size: 0.85em;
+  color: #475569;
+}
+
+/* 编辑器笼工具 */
+.cage-editor-card .cage-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.cage-sum-input {
+  width: 90px;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+.cage-error-banner {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  font-size: 0.9em;
+}
+
+/* 打印：笼虚线与目标和（覆盖在打印格上） */
+.print-board-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  container-type: inline-size;
+}
+.print-cage-edge-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.print-cage-edge-line {
+  stroke: #c2410c;
+  stroke-width: 0.05;
+  stroke-dasharray: 0.18 0.11;
+  fill: none;
+}
+.print-cage-label-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.print-cage-sum {
+  position: absolute;
+  color: #9a3412;
+  font-weight: 800;
+  font-size: calc(100cqw / var(--n) * 0.3);
+}
+
+/* 笼编辑器列表项（含删除按钮的复合行） */
+.cage-item-pick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+}
+.cage-item .btn-danger-ghost {
+  flex: 0 0 auto;
+}
+.mode-cage {
+  /* 与 mode-trial/mode-fill 同风格，橙色系 */
+}
+.mode-segment .mode-cage.active {
+  background: #ea580c;
+  color: #fff;
+}
+.cage-panel-inner {
+  border-top: 1px dashed #e2e8f0;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.legend-swatch.sw-cage {
+  background: repeating-linear-gradient(45deg, #ea580c 0 3px, #fff 3px 6px);
+  border: 1px solid #ea580c;
+}
+.badge-cage {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fdba74;
 }

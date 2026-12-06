@@ -1,5 +1,7 @@
 // 试玩视图：给定锁定；玩家填写与候选笔记分层；直接冲突即时标红但允许保存草稿；
 // 试算栈产生紫色临时试值与临时候选排除，弹栈即完整撤回；求解走唯一 DLX 引擎。
+// 杀手和笼：给定 + 玩家填写（含临时试算）参与笼 DP 传播复查，候选笔记不作为禁值；
+// 撤回填写/试算后笼状态按当前域整体重算，被筛掉的支持自动恢复。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Excluder, PlayerProgress, PuzzleData, TrialLayer } from '../engine/types';
 import { buildUnits, computeCellDomains, findDirectConflicts, traceExclusion } from '../engine/constraints';
@@ -7,8 +9,10 @@ import { Board } from './Board';
 import { NumberPad, type PadMode } from './NumberPad';
 import { TracePanel } from './TracePanel';
 import { SolvePanel } from './SolvePanel';
+import { CagePanel } from './CagePanel';
 import { useSolveController } from '../state/useSolveController';
-import { computeTempExcludedNotes, trialConflictCells } from '../state/trialLogic';
+import { applyTrialToValues, computeTempExcludedNotes, trialConflictCells } from '../state/trialLogic';
+import { propagateCages } from '../engine/cagePropagation';
 
 interface PlayViewProps {
   puzzle: PuzzleData;
@@ -28,6 +32,7 @@ const zeroEntries = (n: number): number[] => new Array(n * n).fill(0);
 
 export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onGoEdit }: PlayViewProps) {
   const { size: n, regionOf, givens, id: puzzleId } = puzzle;
+  const cages = puzzle.cages ?? [];
 
   const [entries, setEntries] = useState<number[]>(() =>
     initialProgress && initialProgress.entries?.length === n * n
@@ -49,15 +54,21 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
   const [trialStack, setTrialStack] = useState<TrialLayer[]>([]);
   const trialIdRef = useRef(1);
   const [traceDigit, setTraceDigit] = useState<number | null>(null);
+  const [selectedCageId, setSelectedCageId] = useState<string | null>(cages[0]?.id ?? null);
   const [savedFlash, setSavedFlash] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const solve = useSolveController(n, regionOf, givens);
+  const solve = useSolveController(n, regionOf, givens, cages);
 
   // 给定 + 玩家填写构成“已落盘值”；笔记与试算都不进入求解约束
   const settled = useMemo(
     () => givens.map((g, i) => g !== 0 ? g : entries[i] ?? 0),
     [givens, entries],
+  );
+  // 笼传播还需把临时试算叠进来（试算值同样是“当前格值”），撤回试算即重算恢复
+  const effectiveValues = useMemo(
+    () => applyTrialToValues(settled, trialStack),
+    [settled, trialStack],
   );
 
   const conflict = useMemo(
@@ -73,6 +84,34 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
     [notes, settled, n, regionOf, trialStack],
   );
   const domains = useMemo(() => computeCellDomains(settled, n, regionOf), [settled, n, regionOf]);
+  // 试算叠加后的行/列/区域域，作为笼 DP 的外部域，保证试算值也参与笼复查
+  const effectiveDomains = useMemo(
+    () => computeCellDomains(effectiveValues, n, regionOf),
+    [effectiveValues, n, regionOf],
+  );
+
+  // 笼 DP 传播：各格值能否出现在满足当前域、笼内不重复且和正确的一份有序赋值中
+  const cageReport = useMemo(() => {
+    if (cages.length === 0) return null;
+    return propagateCages(n, regionOf, cages, effectiveValues, effectiveDomains);
+  }, [n, regionOf, cages, effectiveValues, effectiveDomains]);
+
+  const infeasibleCageCells = useMemo(() => {
+    const s = new Set<number>();
+    if (!cageReport) return s;
+    for (const id of cageReport.infeasibleCageIds) {
+      const cage = cages.find((c) => c.id === id);
+      if (cage) for (const cell of cage.cells) s.add(cell);
+    }
+    return s;
+  }, [cageReport, cages]);
+
+  // 点笼标签时同时选中其锚点格，方便查看该格
+  const selectCage = useCallback((cageId: string) => {
+    setSelectedCageId(cageId);
+    const cage = cages.find((c) => c.id === cageId);
+    if (cage && cage.cells.length > 0) setSelected(cage.cells[0]);
+  }, [cages]);
 
   // 选中格的全部数字排除追溯表
   const traceMap = useMemo(() => {
@@ -94,8 +133,12 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
 
   const selectedDomainSet = useMemo(() => {
     if (selected === null) return null;
-    return new Set(domains[selected] ?? []);
-  }, [domains, selected]);
+    // 行/列/区域域再减去笼 DP 判为无支持的数字（笔记仍不作为禁值）
+    const base = new Set(domains[selected] ?? []);
+    const cageUnsup = cageReport?.unsupportedByCell.get(selected);
+    if (cageUnsup) for (const d of cageUnsup) base.delete(d);
+    return base;
+  }, [domains, selected, cageReport]);
   const selectedNoteSet = useMemo(
     () => new Set(selected !== null ? notes[selected] ?? [] : []),
     [notes, selected],
@@ -332,6 +375,12 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
               </span>
             </div>
           )}
+          {cageReport && cageReport.infeasibleCageIds.length > 0 && (
+            <div className="banner banner-conflict" role="alert">
+              <b>{cageReport.infeasibleCageIds.length} 个和笼已无合法赋值：</b>
+              <span>笼内不重复且和正确的有序赋值不存在（橙色高亮其格集）；这是局部笼约束的结论，撤回相关填写即可恢复。</span>
+            </div>
+          )}
           {notice && <div className="banner banner-info">{notice}</div>}
 
           <Board
@@ -341,14 +390,19 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
             entries={entries}
             notes={notes}
             trialStack={trialStack}
+            cages={cages}
             selected={selected}
             tool="play"
+            selectedCageId={selectedCageId}
+            unsupportedByCell={cageReport?.unsupportedByCell}
+            infeasibleCageCells={infeasibleCageCells}
             conflictCells={conflict.conflictCells}
             trialConflictCells={trialConflict}
             traceCells={traceCells}
             tempExcluded={tempExcluded}
             overlay={solve.overlay}
             onSelectCell={selectCell}
+            onSelectCage={selectCage}
             onNoteClick={handleNoteClick}
           />
 
@@ -359,6 +413,7 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
             <span><i className="legend-swatch sw-trial" />临时试算</span>
             <span><i className="legend-swatch sw-conflict" />直接冲突</span>
             <span><i className="legend-swatch sw-trace" />追溯来源</span>
+            {cages.length > 0 && <span><i className="legend-swatch sw-cage" />和笼（橙色虚线/目标和；波浪线=笼内无支持）</span>}
             {solve.overlay?.kind === 'diff' && <span><i className="legend-swatch sw-diff" />两解差异格</span>}
           </div>
         </div>
@@ -432,7 +487,17 @@ export function PlayView({ puzzle, initialProgress, onSaveProgress, onPrint, onG
           onLocateCell={locateCell}
         />
 
-        <SolvePanel controller={solve} onApplySolution={applySolution} />
+        {cages.length > 0 && (
+          <CagePanel
+            n={n}
+            cages={cages}
+            report={cageReport}
+            selectedCageId={selectedCageId}
+            onSelectCage={selectCage}
+          />
+        )}
+
+        <SolvePanel controller={solve} onApplySolution={applySolution} hasCages={cages.length > 0} />
 
         <div className="card save-card">
           <div className="save-row">

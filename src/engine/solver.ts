@@ -1,17 +1,24 @@
 // 唯一完整求解引擎：精确覆盖（Exact Cover）+ Dancing Links（DLX）+ MRV 最少候选约束分支。
 //
 // 建模（N 阶，任意编辑区域）：
-//   约束节点 4*N^2 个：
+//   基础约束节点 4*N^2 个：
 //     C_cell(r,c)      ：格 (r,c) 必须放一个数字            —— N^2
 //     C_rowDigit(r,d)  ：行 r 中数字 d 恰好出现一次          —— N^2
 //     C_colDigit(c,d)  ：列 c 中数字 d 恰好出现一次          —— N^2
 //     C_regDigit(k,d)  ：区域 k 中数字 d 恰好出现一次        —— N^2（区域来自编辑者）
 //   选项节点 N^3 个：每个 (r,c,d) 是一行，恰好连接上述 4 个约束；
 //   每个选项-约束关联对应双向链接边，共 4*N^3 条。
+// 杀手和笼（可选）不进精确覆盖：笼内全异是“至多一次”（k 格笼 k<N 时并非每个数字都出现），
+//   无法表达为必须被恰好覆盖一次的列；目标和更是算术关系而非全异。笼约束统一在每个搜索
+//   状态用笼 DP（runCageDP）复查：各格取当前行/列/区域域、笼内不重复、和恰为目标。
+//   任一笼局部无解即剪枝；到达全分配时 DP 以单值域复查，等价于校验该盘满足全部笼。
+//   一份完成盘必须同时满足基础全异与所有笼；某笼的合法元组不能越过另一行/列冲突。
 // 求解只收集至多两份完成盘：排除其他所有完成盘才判 unique；找到两份不同盘即 multi。
-import type { EngineStats, SolveOutcome, SolveStatus } from './types';
+import type { EngineStats, KillerCage, SolveOutcome, SolveStatus } from './types';
 import { validateRegions } from './geometry';
 import { computeCellDomains, findDirectConflicts } from './constraints';
+import { validateCages } from './cages';
+import { runCageDP } from './cagePropagation';
 
 interface DNode {
   L: DNode;
@@ -52,6 +59,8 @@ export interface SolveOptions {
   limit?: number;
   /** 分支尝试上限（UI 防卡死；基准不设置） */
   maxBranches?: number;
+  /** 杀手和笼（可选；缺省/空数组 = 纯基础数独，引擎统计与无笼时完全一致） */
+  cages?: readonly KillerCage[];
 }
 
 function nowMs(t0?: number): number {
@@ -72,6 +81,7 @@ export function solvePuzzle(
   const t0 = nowMs();
   const limit = opts.limit ?? 2;
   const maxBranches = opts.maxBranches ?? Number.POSITIVE_INFINITY;
+  const cages = opts.cages ?? [];
 
   const stats: EngineStats = {
     n,
@@ -95,6 +105,11 @@ export function solvePuzzle(
     elapsedMs: 0,
     budgetExceeded: false,
     solutionsFound: 0,
+    // 笼口径：不建精确覆盖列，统计 DP 复查次数与实际剪枝数
+    cageConstraintNodes: 0,
+    cageAssociationLinks: 0,
+    cagePruneChecks: 0,
+    cagePrunes: 0,
   };
 
   // 1) 区域结构必须合法，否则引擎无法建立区域数字约束
@@ -107,6 +122,19 @@ export function solvePuzzle(
       stats,
       reason: 'invalid-regions',
       message: regionCheck.errors.join('；'),
+    };
+  }
+
+  // 1b) 和笼结构必须合法（四邻连通 / 不重叠 / ≤N 格 / 正整数目标和）
+  const cageCheck = validateCages(n, cages);
+  if (!cageCheck.ok) {
+    stats.elapsedMs = nowMs(t0);
+    return {
+      status: 'unknown',
+      solutions: [],
+      stats,
+      reason: 'invalid-cages',
+      message: cageCheck.errors.join('；'),
     };
   }
 
@@ -123,7 +151,32 @@ export function solvePuzzle(
     };
   }
 
-  // 3) 建立 DLX：root + 4N^2 个约束列头
+  // 2b) 笼 DP 可行性复查：当前盘面下每笼是否仍存在“各格域 + 不重复 + 和正确”的有序赋值。
+  // 局部可满足性检查：给定阶段就无解（含两格和 2 这类只能靠禁用的 (1,1) 凑出的情形）直接判无解。
+  const cagesLocallyFeasible = (boardVals: ArrayLike<number>): boolean => {
+    if (cages.length === 0) return true;
+    const doms = computeCellDomains(boardVals, n, regionOf);
+    for (const cage of cages) {
+      const perPos = cage.cells.map((cell) =>
+        boardVals[cell] !== 0 ? [boardVals[cell]] : (doms[cell] ?? []).slice(),
+      );
+      if (!runCageDP(n, perPos, cage.sum).feasible) return false;
+    }
+    return true;
+  };
+
+  if (!cagesLocallyFeasible(givens)) {
+    stats.elapsedMs = nowMs(t0);
+    return {
+      status: 'unsat',
+      solutions: [],
+      stats,
+      reason: 'cage-unsat',
+      message: '给定线索下至少一个和笼不存在“不重复且和正确”的合法赋值（笼约束无解）',
+    };
+  }
+
+  // 3) 建立 DLX：root + 4N^2 个基础约束列头（笼约束不建列，见文件头说明）
   const C = 4 * n * n;
   const root = makeNode();
   const headers: DNode[] = [];
@@ -170,7 +223,7 @@ export function solvePuzzle(
           h.sz++;
           return node;
         });
-        // 水平连成选项环
+        // 水平连成选项环（固定 4 条基础边；笼约束由 DP 复查，不挂列）
         for (let k = 0; k < 4; k++) {
           nodes[k].R = nodes[(k + 1) % 4];
           nodes[k].L = nodes[(k + 3) % 4];
@@ -240,6 +293,8 @@ export function solvePuzzle(
   // 5) 搜索（收集至多 limit 份）
   const solutions: number[][] = [];
   const selectedOptions: number[] = [];
+  // 当前搜索状态的实际盘面（给定 + 已选选项），供笼 DP 剪枝复查
+  const boardVals = givens.slice();
   let budgetExceeded = false;
 
   const emitSolution = (): void => {
@@ -257,10 +312,28 @@ export function solvePuzzle(
     stats.searchNodes++;
     if (depth > stats.maxDepth) stats.maxDepth = depth;
 
-    // 所有约束列都已摘除 → 得到一个完整盘
+    // 所有基础约束列都已摘除 → 得到一个满足行/列/区域全异的完整盘
     if (root.R === root) {
+      // 笼 DP 终检：全分配下每笼各格域为单值，feasible 等价于“笼内不重复且和正确”
+      if (cages.length > 0) {
+        stats.cagePruneChecks!++;
+        if (!cagesLocallyFeasible(boardVals)) {
+          stats.cagePrunes!++;
+          return false;
+        }
+      }
       emitSolution();
       return solutions.length >= limit; // 凑够目标份数即通知上层停止
+    }
+
+    // 笼 DP 复查：当前盘面下每个笼是否仍存在“各格域 + 不重复 + 和正确”的有序赋值。
+    // 这是局部可满足性剪枝：剪掉的状态一定无解；保留只代表笼未被排除，不代表全盘可解。
+    if (cages.length > 0) {
+      stats.cagePruneChecks!++;
+      if (!cagesLocallyFeasible(boardVals)) {
+        stats.cagePrunes!++;
+        return false;
+      }
     }
 
     // MRV：在仍活跃的约束列中选规模最小者（最少候选约束优先分支）
@@ -280,13 +353,17 @@ export function solvePuzzle(
         break;
       }
       selectedOptions.push(row.rowOption);
-      // 选择该选项：覆盖其连接的其余三个约束
+      const branchCell = Math.floor(row.rowOption / n);
+      const branchDigit = (row.rowOption % n) + 1;
+      boardVals[branchCell] = branchDigit;
+      // 选择该选项：覆盖其连接的其余约束
       for (let j = row.R; j !== row; j = j.R) cover(j.C, 'search');
 
       const stop = search(depth + 1);
 
-      // 回溯：逆序 uncover，完整撤回本次试值造成的全部临时排除
+      // 回溯：逆序 uncover，完整撤回本次试值造成的全部临时排除与笼状态
       for (let j = row.L; j !== row; j = j.L) uncover(j.C);
+      boardVals[branchCell] = 0;
       selectedOptions.pop();
 
       if (stop) {
@@ -318,7 +395,7 @@ export function solvePuzzle(
   } else {
     status = 'unsat';
     reason = 'exhausted';
-    message = '精确覆盖搜索穷尽，不存在任何完成盘';
+    message = '精确覆盖搜索穷尽，不存在任何同时满足基础全异与所有和笼的完成盘';
   }
 
   return { status, solutions, stats, reason, message };

@@ -47,13 +47,17 @@ function PuzzleCard({
   const [copied, setCopied] = useState(false);
   const badge = structuralBadge(p);
   const progress = book.progressMap[p.id];
+  const cageCount = p.cages?.length ?? 0;
   const totalEmpty = p.size * p.size - p.givens.filter((v) => v !== 0).length;
   const filled = progress ? progress.entries.filter((v, i) => v !== 0 && p.givens[i] === 0).length : 0;
 
   const judge = async () => {
     setJudging(true);
     await new Promise((r) => setTimeout(r, 20));
-    const o = solvePuzzle(p.size, p.regionOf, p.givens, { maxBranches: 200_000 });
+    const o = solvePuzzle(p.size, p.regionOf, p.givens, {
+      maxBranches: 200_000,
+      cages: p.cages ?? [],
+    });
     setVerdict(o);
     setJudging(false);
   };
@@ -83,6 +87,7 @@ function PuzzleCard({
         </div>
         <div className="puzzle-card-meta">
           <span className={badge.cls}>{badge.text}</span>
+          {cageCount > 0 && <span className="badge badge-cage">和笼 ×{cageCount}</span>}
           {verdict && <span className={'badge verdict-' + verdict.status}>{VERDICT_TEXT[verdict.status]}</span>}
           {progress && (
             <span className="badge badge-progress">

@@ -88,7 +88,7 @@ function Shell() {
         />
       )}
       <footer className="app-footer no-print">
-        支持 N=4/9/16 · 自定义连通区域 · 无解/唯一/多解判定 · 候选追溯与试算回滚 · 数据仅存本机 IndexedDB
+        支持 N=4/9/16 · 自定义连通区域 · 杀手和笼（笼内不重复 + 目标和 DP 传播）· 无解/唯一/多解判定 · 候选追溯与试算回滚 · 数据仅存本机 IndexedDB
       </footer>
     </div>
   );

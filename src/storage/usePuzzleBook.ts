@@ -1,7 +1,7 @@
 // 题册数据 Hook：首次启动把内置样例种子进 IndexedDB；之后所有题目与进度都来自 IDB。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PlayerProgress, PuzzleData } from '../engine/types';
-import { builtinPuzzles } from '../engine/fixtures';
+import { builtinKillerPuzzles, builtinPuzzles } from '../engine/fixtures';
 import { rectangleRegionOf } from '../engine/geometry';
 import {
   META_SEED_VERSION,
@@ -37,8 +37,8 @@ export function usePuzzleBook(): PuzzleBook {
       try {
         const seeded = await getMeta(META_SEED_VERSION);
         if (seeded !== SEED_VERSION) {
-          // 首次运行：种子内置题册（真实线索 + 矩形模板区域）
-          const builtins = builtinPuzzles();
+          // 首次运行（或种子版本升级）：种子内置题册（基础题 + 杀手和笼题）
+          const builtins = [...builtinPuzzles(), ...builtinKillerPuzzles()];
           for (const p of builtins) await puzzleStore.put(p);
           await setMeta(META_SEED_VERSION, SEED_VERSION);
         }
@@ -48,7 +48,9 @@ export function usePuzzleBook(): PuzzleBook {
         ]);
         if (cancelled) return;
         // 内置样例按代码顺序在前，自定义题按更新时间倒序
-        const builtinOrder = new Map(builtinPuzzles().map((p, i) => [p.id, i]));
+        const builtinOrder = new Map(
+          [...builtinPuzzles(), ...builtinKillerPuzzles()].map((p, i) => [p.id, i]),
+        );
         allPuzzles.sort((a, b) => {
           const ai = builtinOrder.has(a.id) ? (builtinOrder.get(a.id) as number) : 1000;
           const bi = builtinOrder.has(b.id) ? (builtinOrder.get(b.id) as number) : 1000;
@@ -101,6 +103,7 @@ export function usePuzzleBook(): PuzzleBook {
       builtin: false,
       regionOf: p.regionOf.slice(),
       givens: p.givens.slice(),
+      cages: (p.cages ?? []).map((c) => ({ ...c, cells: c.cells.slice() })),
       createdAt: now,
       updatedAt: now,
     };
@@ -146,6 +149,7 @@ export function newPuzzleDraft(size: 4 | 9 | 16, name?: string): PuzzleData {
     size,
     regionOf: rectangleRegionOf(size),
     givens: new Array(size * size).fill(0),
+    cages: [],
     builtin: false,
     createdAt: now,
     updatedAt: now,

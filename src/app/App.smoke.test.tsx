@@ -87,4 +87,78 @@ describe('App 端到端冒烟', () => {
     expect(screen.getByRole('button', { name: '解 A' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '解 B' })).toBeTruthy();
   });
+
+  it('杀手4盘两格和3笼：笼边/目标和渲染，填 2 后搭档位置仅支持 1', async () => {
+    await loginTeacher();
+    await screen.findByText('杀手 4 盘 · 空盘两格和3笼（填2强制1）');
+    openCard('杀手 4 盘 · 空盘两格和3笼（填2强制1）');
+    await waitFor(() => expect(document.querySelectorAll('.board .cell')).toHaveLength(16));
+
+    // 笼目标和标签与 SVG 笼边
+    expect(document.querySelector('.cage-sum-label')?.textContent).toBe('3');
+    expect(document.querySelectorAll('.cage-edge-line').length).toBeGreaterThan(0);
+    // 和笼检查面板出现
+    expect(screen.getByText('和笼检查（1 个）')).toBeTruthy();
+
+    // 选中笼内首格 (0,0) 并填 2
+    const cell0 = document.querySelector('[data-cell="0"]') as HTMLElement;
+    fireEvent.click(cell0);
+    const padKeys = document.querySelectorAll('.pad-key');
+    fireEvent.click(padKeys[1]); // 数字 2
+    await waitFor(() => expect(cell0.textContent).toContain('2'));
+
+    // 第二位置（cell1）的有支持数字只剩 1
+    const supportCells = document.querySelectorAll('.cage-support-table .support-digits');
+    expect(supportCells[1].textContent?.trim()).toBe('1');
+
+    // 选中搭档格 cell1：数字键盘只有 1 可行（2 被同行占用，3/4 被笼和排除）
+    const cell1 = document.querySelector('[data-cell="1"]') as HTMLElement;
+    fireEvent.click(cell1);
+    await waitFor(() => expect((padKeys[0] as HTMLButtonElement).className).not.toContain('is-excluded'));
+    expect((padKeys[1] as HTMLButtonElement).className).toContain('is-excluded');
+    expect((padKeys[2] as HTMLButtonElement).className).toContain('is-excluded');
+    expect((padKeys[3] as HTMLButtonElement).className).toContain('is-excluded');
+  });
+
+  it('两格和2无解笼：试玩页显示笼无合法赋值横幅且求解判无解', async () => {
+    await loginTeacher();
+    await screen.findByText('样例 · 两格笼和2无解（不能用1,1放行）');
+    openCard('样例 · 两格笼和2无解（不能用1,1放行）');
+    await waitFor(() => expect(document.querySelectorAll('.board .cell')).toHaveLength(16));
+    expect(await screen.findByText(/个和笼已无合法赋值/)).toBeTruthy();
+    expect(document.querySelectorAll('.cell.is-cage-infeasible').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /求解并判定/ }));
+    await screen.findByText('无解', { selector: '.status-badge' });
+  });
+
+  it('编辑器新建和笼：拖格归属、设目标和3后笼边/标签/传播出现，求解仍可判定', async () => {
+    await loginTeacher();
+    // 新建空白 4×4（直接进入编辑草稿）
+    fireEvent.click(screen.getByRole('button', { name: '新建 4×4' }));
+    await waitFor(() => expect(document.querySelectorAll('.board .cell')).toHaveLength(16));
+
+    // 切到第三步并新建笼
+    fireEvent.click(screen.getByRole('button', { name: '③ 编和笼' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 新建笼' }));
+
+    // 指针按下两格把它们加入笼（自动行优先排序、自动从其他笼移出）
+    const c0 = document.querySelector('[data-cell="0"]') as HTMLElement;
+    const c1 = document.querySelector('[data-cell="1"]') as HTMLElement;
+    fireEvent.pointerDown(c0);
+    fireEvent.pointerDown(c1);
+
+    // 设置目标和 3
+    const sumInput = document.querySelector('.cage-sum-input') as HTMLInputElement;
+    fireEvent.change(sumInput, { target: { value: '3' } });
+
+    // 棋盘出现笼虚线与目标和标签，面板显示该笼“未排除”
+    await waitFor(() => expect(document.querySelectorAll('.cage-edge-line').length).toBeGreaterThan(0));
+    expect(document.querySelector('.cage-sum-label')?.textContent).toBe('3');
+    expect(screen.getByText('未排除')).toBeTruthy();
+
+    // 空 4 盘 + 一个两格和3笼仍可求解（基础全异 + 笼同时成立 → 多解）
+    fireEvent.click(screen.getByRole('button', { name: /求解并判定/ }));
+    await screen.findByText('至少两解', { selector: '.status-badge' });
+  });
 });

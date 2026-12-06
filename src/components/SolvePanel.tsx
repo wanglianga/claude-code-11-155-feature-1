@@ -8,6 +8,8 @@ interface SolvePanelProps {
   onApplySolution?: (sol: number[]) => void;
   /** 编辑：把首解写入给定线索（教师再删减出题） */
   onApplyGivens?: (sol: number[]) => void;
+  /** 是否带杀手和笼（改变引擎说明与统计行） */
+  hasCages?: boolean;
 }
 
 const STATUS_META = {
@@ -26,7 +28,7 @@ function StatRow({ k, v }: { k: string; v: string | number }) {
   );
 }
 
-export function SolvePanel({ controller, onApplySolution, onApplyGivens }: SolvePanelProps) {
+export function SolvePanel({ controller, onApplySolution, onApplyGivens, hasCages = false }: SolvePanelProps) {
   const { outcome, solving, run, view, setView } = controller;
 
   return (
@@ -34,6 +36,9 @@ export function SolvePanel({ controller, onApplySolution, onApplyGivens }: Solve
       <h3>求解判定</h3>
       <p className="muted">
         引擎：精确覆盖 + DLX + MRV 分支，只收集至多两份完成盘；笔记不参与约束。
+        {hasCages
+          ? '杀手和笼不建精确覆盖列，而在每个搜索状态用笼 DP（位置/位集/累计和）复查“各格域+笼内不重复+和正确”，任一笼局部无解即剪枝；完成盘必须基础全异与所有笼同时成立。'
+          : ''}
       </p>
       <button type="button" className="btn btn-primary btn-block" onClick={() => void run()} disabled={solving}>
         {solving ? '正在搜索…' : '求解并判定（无解 / 唯一 / 多解）'}
@@ -104,6 +109,12 @@ export function SolvePanel({ controller, onApplySolution, onApplyGivens }: Solve
               <StatRow k="MRV 分支点" v={outcome.stats.branchPoints} />
               <StatRow k="分支尝试" v={outcome.stats.branches} />
               <StatRow k="最大搜索深度" v={outcome.stats.maxDepth} />
+              {hasCages && (
+                <>
+                  <StatRow k="笼 DP 复查次数" v={outcome.stats.cagePruneChecks ?? 0} />
+                  <StatRow k="笼局部无解剪枝" v={outcome.stats.cagePrunes ?? 0} />
+                </>
+              )}
               <StatRow k="耗时 ms" v={outcome.stats.elapsedMs.toFixed(2)} />
             </div>
           </details>
